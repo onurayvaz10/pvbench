@@ -183,16 +183,22 @@ def flatten(X):
     return X.reshape(len(X), -1)
 
 
+RIDGE_ALPHAS = (0.01, 0.1, 1.0, 10.0, 100.0, 1000.0)
+
+
 def fit_ridge(s):
+    """Ridge with alpha chosen on the validation set of this plant and cell. Every candidate is returned in
+    extra["_candidates"] = [(config, validation RMSE, predictions)] (tuning-sensitivity analysis)."""
     from sklearn.linear_model import Ridge
-    best = None
-    for alpha in (0.01, 0.1, 1.0, 10.0, 100.0, 1000.0):
+    best, candidates = None, []
+    for alpha in RIDGE_ALPHAS:
         model = Ridge(alpha=alpha).fit(flatten(s.X[s.train]), s.y[s.train])
         pred = model.predict(flatten(s.X))
         score = metrics.rmse(s.y[s.val], features.postprocess(pred, s.aux["cs_lead"])[s.val])
+        candidates.append(({"alpha": alpha}, score, pred))
         if best is None or score < best[0]:
             best = (score, pred, {"alpha": alpha})
-    return best[1], best[2]
+    return best[1], {**best[2], "_candidates": candidates}
 
 
 def fit_lightgbm(s, n_trials=12, seed=0):
@@ -206,16 +212,17 @@ def fit_lightgbm(s, n_trials=12, seed=0):
     Xf = flatten(s.X)
     train = lgb.Dataset(Xf[s.train], s.y[s.train], free_raw_data=False)
     val = lgb.Dataset(Xf[s.val], s.y[s.val], reference=train, free_raw_data=False)
-    best = None
+    best, candidates = None, []
     for cfg in configs:
         booster = lgb.train({"objective": "regression", "verbosity": -1, "seed": seed, "bagging_seed": seed,
                              "feature_fraction_seed": seed, "num_threads": 2, **cfg}, train, 2000,
                             valid_sets=[val], callbacks=[lgb.early_stopping(50, verbose=False)])
         pred = booster.predict(Xf, num_iteration=booster.best_iteration)
         score = metrics.rmse(s.y[s.val], features.postprocess(pred, s.aux["cs_lead"])[s.val])
+        candidates.append(({**cfg, "trees": booster.best_iteration}, score, pred))
         if best is None or score < best[0]:
             best = (score, pred, {**cfg, "trees": booster.best_iteration})
-    return best[1], best[2]
+    return best[1], {**best[2], "_candidates": candidates}
 
 
 def fit_neural(name, s, cfg, seed, probe=None):
@@ -364,6 +371,7 @@ def run_task(stage, plant_no, plant, horizon, info, jobs, results: Results, out:
                 pred, extra = fit_neural(model, s, cfg, seed)
                 row.update(cfg)
                 row.update(extra)
+            candidates = extra.pop("_candidates", None)
             row.setdefault("fit_s", round(time.time() - started, 1))
             scores, pred = score(s, pred, with_test)
             row.update(scores)
@@ -371,6 +379,13 @@ def run_task(stage, plant_no, plant, horizon, info, jobs, results: Results, out:
                 np.save(pred_dir / f"{model}_s{seed}.npy", pred[s.test].astype(np.float32))
                 if model in ("ridge", "lightgbm"):
                     (pred_dir / f"{model}_config.json").write_text(json.dumps(extra, default=float))
+                if candidates:                     # every candidate: validation RMSE and test forecasts
+                    np.savez_compressed(
+                        pred_dir / f"{model}_candidates.npz",
+                        val_rmse=np.array([c[1] for c in candidates], dtype=float),
+                        test=np.stack([features.postprocess(c[2], s.aux["cs_lead"])[s.test]
+                                       for c in candidates]).astype(np.float32),
+                        configs=np.array(json.dumps([c[0] for c in candidates], default=float)))
         except Exception as error:                                  # keep the run alive, record the failure
             if type(error).__name__ == "AcceleratorError" or "CUDA" in str(error):
                 raise GpuFailure(f"{type(error).__name__}: {error}"[:200]) from error
@@ -385,15 +400,59 @@ def run_task(stage, plant_no, plant, horizon, info, jobs, results: Results, out:
 
 # ----------------------------------------------------------------------------- selection
 
-def select_configs(tune_out, plants, horizons, infos, models, n_trials, wait=True, log=print):
-    """Best trial per (horizon, info, model) by mean validation RMSE over the tuning plants."""
-    path = Path(tune_out) / "selected.csv"
+def _tune_rows(tune_outs, models, plants=None, horizons=None, infos=None) -> pd.DataFrame:
+    """Finished tune runs of one or several tune folders (one row per plant, horizon, info, model, trial)."""
+    parts = [read_metrics(o) for o in tune_outs]
+    df = pd.concat([p for p in parts if len(p)], ignore_index=True) if any(len(p) for p in parts) else pd.DataFrame(columns=FIELDS)
+    if not len(df):
+        return df
+    keep = (df["stage"] == "tune") & df["model"].isin(models)
+    for column, values in (("plant", plants), ("horizon", horizons), ("info", infos)):
+        if values is not None:
+            keep &= df[column].isin(list(values))
+    return df[keep].drop_duplicates(["plant", "horizon", "info", "model", "trial"], keep="last")
+
+
+def select_configs_per_plant(tune_outs, plants, horizons, infos, models, n_trials, wait=True, log=print):
+    """Best trial per (plant, horizon, info, model) by the plant's OWN validation RMSE (sensitivity analysis of
+    the shared network tuning; the candidate list is the same as in the shared search)."""
+    tune_outs = [tune_outs] if isinstance(tune_outs, (str, Path)) else list(tune_outs)
+    path = Path(tune_outs[-1]) / "selected_per_plant.csv"
     expected = len(plants) * len(horizons) * len(infos) * len(models) * n_trials
     while True:
         if path.exists():
             return pd.read_csv(path)
-        df = read_metrics(tune_out)
-        df = df[(df["stage"] == "tune") & df["model"].isin(models)] if len(df) else df
+        df = _tune_rows(tune_outs, models, plants, horizons, infos)
+        if len(df) >= expected:
+            break
+        if not wait:
+            raise RuntimeError(f"tuning incomplete: {len(df)}/{expected} runs")
+        log(f"waiting for per-plant tuning: {len(df)}/{expected} runs finished")
+        time.sleep(120)
+    usable = df[df["status"] == "ok"]
+    best = usable.loc[usable.groupby(["plant", "horizon", "info", "model"])["val_rmse"].idxmin(),
+                      ["plant", "horizon", "info", "model", "trial", "val_rmse", *DEFAULT]].reset_index(drop=True)
+    tmp = path.with_suffix(f".tmp{os.getpid()}")
+    best.to_csv(tmp, index=False)
+    try:
+        os.replace(tmp, path)
+    except OSError:
+        pass
+    return pd.read_csv(path)
+
+
+def select_configs(tune_out, plants, horizons, infos, models, n_trials, wait=True, log=print):
+    """Best trial per (horizon, info, model) by mean validation RMSE over the tuning plants.
+    `tune_out` is one tune folder or a list of folders whose runs are pooled."""
+    tune_outs = [tune_out] if isinstance(tune_out, (str, Path)) else list(tune_out)
+    path = Path(tune_outs[0]) / "selected.csv"
+    expected = len(plants) * len(horizons) * len(infos) * len(models) * n_trials
+    while True:
+        if path.exists():
+            return pd.read_csv(path)
+        df = _tune_rows(tune_outs, models) if len(tune_outs) > 1 else read_metrics(tune_outs[0])
+        if len(tune_outs) == 1:
+            df = df[(df["stage"] == "tune") & df["model"].isin(models)] if len(df) else df
         if len(df) >= expected:
             break
         if not wait:
@@ -406,7 +465,7 @@ def select_configs(tune_out, plants, horizons, infos, models, n_trials, wait=Tru
         **{k: (k, "first") for k in DEFAULT}).reset_index()
     mean = mean[mean["n_plants"] == mean.groupby(["horizon", "info", "model"])["n_plants"].transform("max")]
     best = mean.loc[mean.groupby(["horizon", "info", "model"])["val_rmse"].idxmin()].reset_index(drop=True)
-    mean.to_csv(Path(tune_out) / "tuning_trials.csv", index=False)
+    mean.to_csv(Path(tune_outs[0]) / "tuning_trials.csv", index=False)
     tmp = path.with_suffix(f".tmp{os.getpid()}")
     best.to_csv(tmp, index=False)
     try:
@@ -433,7 +492,12 @@ def main(argv=None):
     ap.add_argument("--trials", type=int, default=12)
     ap.add_argument("--match-params", type=int, default=0,
                     help="main stage: scale every architecture to about this many parameters (other settings unchanged)")
-    ap.add_argument("--tuning", help="folder of a finished/running tune stage; main waits for it and uses its selection")
+    ap.add_argument("--tuning", nargs="+",
+                    help="folder(s) of a finished/running tune stage; main waits for it and uses its selection "
+                         "(several folders: their runs are pooled)")
+    ap.add_argument("--per-plant", action="store_true",
+                    help="main stage: select each network's configuration per plant from that plant's own tuning runs "
+                         "(the tune folders must cover every plant of the run)")
     ap.add_argument("--worker", type=int, default=0, help="worker number (file names, core binding)")
     ap.add_argument("--p-cores", type=int, default=8, help="performance cores to bind workers to (0 = no binding)")
     args = ap.parse_args(argv)
@@ -460,25 +524,40 @@ def main(argv=None):
     configs = candidate_configs(args.trials)
     if args.stage == "tune":
         chosen = args.plants or tuners
-        jobs_for = lambda h, info: [(m, 0, t, cfg) for m in args.models for t, cfg in enumerate(configs)]  # noqa: E731
+        jobs_for = lambda no, h, info: [(m, 0, t, cfg) for m in args.models for t, cfg in enumerate(configs)]  # noqa: E731
     else:
         chosen = args.plants or list(plants.index)
         selected = None
-        if args.tuning:
+        if args.tuning and args.per_plant:
+            sources = sorted({CONFIG_INFO.get(i, i) for i in args.info})
+            selected = select_configs_per_plant(args.tuning, chosen, args.horizons, sources, args.models, args.trials,
+                                                log=log)
+            selected = selected.set_index(["plant", "horizon", "info", "model"])
+        elif args.tuning:
             selected = select_configs(args.tuning, tuners, args.horizons, args.info, args.models, args.trials, log=log)
             selected = selected.set_index(["horizon", "info", "model"])
 
-        def jobs_for(h, info):
+        def jobs_for(no, h, info):
             jobs = [] if args.no_references else [(m, 0, 0, None) for m in REFERENCES]
             for m in args.models:
                 cfg = dict(DEFAULT)
                 # horizons that were not tuned (multi-horizon curve) use the configuration selected
                 # for the nearest tuned horizon of the same information set and model
                 source = CONFIG_INFO.get(info, info)
-                tuned = [] if selected is None else sorted(k[0] for k in selected.index if k[1:] == (source, m))
+                if selected is None:
+                    tuned = []
+                elif args.per_plant:
+                    tuned = sorted(k[1] for k in selected.index if k[0] == no and k[2:] == (source, m))
+                else:
+                    tuned = sorted(k[0] for k in selected.index if k[1:] == (source, m))
+                if selected is not None and not tuned:
+                    # never fall back to the default silently: an untuned cell would be compared with tuned ones
+                    raise SystemExit(f"no tuned configuration for plant {no}, information set {source}, model {m} "
+                                     f"in {args.tuning}")
                 if tuned:
                     nearest = min(tuned, key=lambda x: (abs(x - h), x))
-                    cfg = {k: selected.loc[(nearest, source, m), k] for k in DEFAULT}
+                    key = (no, nearest, source, m) if args.per_plant else (nearest, source, m)
+                    cfg = {k: selected.loc[key, k] for k in DEFAULT}
                     cfg = {k: (int(v) if k == "batch_size" else float(v)) for k, v in cfg.items()}
                 if args.match_params:
                     cfg["match_params"] = args.match_params
@@ -486,6 +565,8 @@ def main(argv=None):
             return jobs
 
     tasks = [(no, h, info) for no in chosen for h in args.horizons for info in args.info]
+    for no, h, info in tasks:                  # configuration errors stop the run before any task is claimed
+        jobs_for(no, h, info)
     results = Results(out, args.worker)
     log(f"start stage {args.stage}: worker {args.worker}, {len(tasks)} tasks, plants {chosen}, "
         f"tuning plants {tuners}, device {'cuda' if torch.cuda.is_available() else 'cpu'}")
@@ -495,7 +576,7 @@ def main(argv=None):
         results.refresh()
         no, h, info = task
         try:
-            run_task(args.stage, no, plants.loc[no], h, info, jobs_for(h, info), results, out, log)
+            run_task(args.stage, no, plants.loc[no], h, info, jobs_for(no, h, info), results, out, log)
         except GpuFailure as failure:
             # A broken accelerator context fails every later fit at once.  Nothing was written for the failed
             # fit; the task is given back and the same command continues in a child process (new context).

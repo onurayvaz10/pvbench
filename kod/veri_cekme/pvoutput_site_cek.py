@@ -105,18 +105,14 @@ def satirlari_ayristir(html, tarih):
             tarih, h[1], _tam(enerji), _ondalik(verim, 3), _tam(guc), _tam(ortalama), "NaN",
             _tam(tuketim_enerji), _tam(tuketim_guc), _ondalik(sicaklik, 1), _ondalik(gerilim, 1)]))
     cikti.sort(key=lambda s: s.split(",")[1])
-    # Site, API'de bos (NaN) olan enerji degerini "0.000kWh" gosterir. Gun icinde sayac bir kez arttiktan
-    # sonra gorulen 0 fiziksel olarak imkansizdir (birikimli sayac); API'deki gibi NaN yazilir.
-    # Sayac baslamadan onceki sabah sifirlari 0 kalir (o saatlerde uretim yoktur).
-    tepe = 0.0
+    # Site, API'de bos (NaN) olan enerji degerini "0.000kWh" gosterir; sayfadan kaydedilmis bir 0 ile
+    # bos deger ayirt edilemez. Bu yuzden sitedeki her 0 enerji NaN yazilir (eksik veri 0 sayilmaz).
+    # Sayacin baslamadigi sabah saatleri, pvbench.pvoutput'ta gunes geometrisiyle ele alinir.
     for i, s in enumerate(cikti):
         alan = s.split(",")
-        if alan[2] != "NaN":
-            e = float(alan[2])
-            if e == 0.0 and tepe > 0.0:
-                alan[2] = "NaN"
-                cikti[i] = ",".join(alan)
-            tepe = max(tepe, e)
+        if alan[2] != "NaN" and float(alan[2]) == 0.0:
+            alan[2] = "NaN"
+            cikti[i] = ",".join(alan)
     return cikti
 
 

@@ -37,6 +37,9 @@ Calistir "katmanli_analiz.py" $bir              # E7
 Calistir "yanlilik_konum.py" $iki               # E7: ortalama yanlilik ve konum
 Calistir "e2_tablolari.py" $iki                 # E2: bilgi kumeleri
 Calistir "s2d2_tablosu.py" $iki                 # tahmin yasi (S2d2)
+Calistir "ayar_duyarliligi.py" $iki             # ayar kurali duyarliligi (Ridge/LightGBM ortak, GRU santral basina)
+Calistir "olcum_zamani.py" $iki                 # tahmin anindan sonra okunan sayac degerleri
+Calistir "eksik_veri_fark_raporu.py" $bir       # v2.0 ile duzeltilmis tablolarin farki (veri\islenmis_v2.0 gerekir)
 Calistir "ek_tablolar.py" $iki                  # butun olcutler, MAPE esikleri
 Calistir "mimari_tablolari.py" $iki             # katman tanimlari, parametre sayilari
 Calistir "e3_tablolari.py" $iki                 # E3: esit boyut

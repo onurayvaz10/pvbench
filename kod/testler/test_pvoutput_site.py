@@ -38,7 +38,7 @@ class Testler(unittest.TestCase):
     def test_api_bicimi_ve_sira(self):
         cikti = ps.satirlari_ayristir(SAYFA, "20230615")
         self.assertEqual(cikti, [
-            "20230615,05:05,0,0.000,0,NaN,NaN,NaN,NaN,10.0,229.0",
+            "20230615,05:05,NaN,0.000,0,NaN,NaN,NaN,NaN,10.0,229.0",
             "20230615,12:05,1000200,1.000,300000,305000,NaN,NaN,NaN,NaN,NaN",
             "20230615,23:55,2150400,2.150,0,0,NaN,30000,250,12.5,230.0",
         ])                                                       # baska gunun satiri alinmadi, saat artan
@@ -49,7 +49,7 @@ class Testler(unittest.TestCase):
                  + satir("e", "24/08/26", "12:00", "0.000kWh", "0.000kWh/kW", "0W", BOS, BOS, BOS, BOS, BOS)
                  + satir("o", "24/08/26", "12:05", "7.500kWh", "0.500kWh/kW", "5,000W", BOS, BOS, BOS, BOS, BOS))
         enerji = [s.split(",")[2] for s in ps.satirlari_ayristir(sayfa, "20260824")]
-        self.assertEqual(enerji, ["0", "3", "NaN", "7500"])     # sabah sifiri kalir, gun ortasi sifir bos sayilir
+        self.assertEqual(enerji, ["NaN", "3", "NaN", "7500"])   # sitedeki her 0 bos sayilir (0 ile bos ayirt edilemez)
 
     def test_bos_sayfa(self):
         self.assertEqual(ps.satirlari_ayristir("<html>no data</html>", "20230615"), [])

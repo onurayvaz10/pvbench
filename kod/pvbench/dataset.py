@@ -11,9 +11,17 @@ Radiation variables of Open-Meteo are means over the preceding hour, i.e. the sa
 hour as the power value. Nothing is interpolated or smoothed.
 
 Quality control (target only; flagged hours become NaN and their windows are dropped):
-    parser      hour not fully covered by valid records, counter jumps, > 1.15 x capacity
+    parser      hour not fully covered by valid records, counter jumps, > 1.15 x capacity,
+                zero generation assumed without records while the sun is up (see pvbench.pvoutput)
     night       sun below -3 deg during the whole hour but power > 1 % of capacity
     stuck       eight or more consecutive hours with the same positive value
+    counter     PVOutput: energy-based value exactly 0 while the instantaneous power reported in the
+                same hour averages at least 2 % of capacity (the energy counter did not move)
+    mismatch    EPIAS: sun above the horizon and settlement (UEVM) and TEIAS real-time generation
+                differ by more than 5 % of capacity; a local day with two or more such hours loses
+                all its hours with the sun above the horizon (shifted or partial settlement records)
+    zero_day    every remaining valid hour of a local day with mean solar elevation above 5 deg is
+                exactly 0 (outage, snow cover and unrecorded logger faults cannot be told apart)
 
 Run:  python -m pvbench.dataset        (from the `kod` folder)
 """
@@ -21,6 +29,7 @@ Run:  python -m pvbench.dataset        (from the `kod` folder)
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -36,6 +45,9 @@ START = pd.Timestamp("2022-12-01", tz="UTC")           # first hour label is STA
 WEATHER = ["shortwave_radiation", "direct_normal_irradiance", "diffuse_radiation", "temperature_2m",
            "relative_humidity_2m", "wind_speed_10m", "cloud_cover"]
 NIGHT_ELEVATION, NIGHT_SHARE, STUCK_HOURS = -3.0, 0.01, 8
+COUNTER_SHARE, MISMATCH_SHARE, MISMATCH_DAY_HOURS, ZERO_DAY_ELEVATION = 0.02, 0.05, 2, 5.0
+PVOUTPUT_AUDIT = "pvoutput_api_denetim"      # API responses that replace website records (veri/ham/...)
+EPIAS = "epias_denetim"                      # EPIAS re-fetch with every raw response kept (veri/ham/...)
 
 
 def load_plants(root=ROOT) -> pd.DataFrame:
@@ -90,15 +102,49 @@ def _runs(values: np.ndarray) -> np.ndarray:
     return np.bincount(run_id)[run_id]
 
 
+def _local_day(index: pd.DatetimeIndex, tz: str) -> np.ndarray:
+    """Local calendar day of each hour (labels are hour ends, so the middle of the hour is used)."""
+    return (index - pd.Timedelta(minutes=30)).tz_convert(tz).normalize().tz_localize(None).to_numpy()
+
+
+def quality_flags(table: pd.DataFrame, cap: float, source: str, tz: str) -> dict:
+    """Boolean masks of the quality-control rules (see the module docstring), applied in this order."""
+    power = table["power_kw"]
+    parsed = power.notna()
+    values = power.to_numpy()
+    night = (parsed & (table["elev_max"] < NIGHT_ELEVATION) & (power > NIGHT_SHARE * cap)).to_numpy()
+    stuck = parsed.to_numpy() & (values > 0) & (_runs(np.where(np.isfinite(values), values, -1.0)) >= STUCK_HOURS)
+    inst = table["power_inst_kw"] if "power_inst_kw" in table else pd.Series(np.nan, index=table.index)
+    counter = np.zeros(len(table), bool)
+    mismatch = np.zeros(len(table), bool)
+    day = _local_day(table.index, tz)
+    if source == "pvoutput":
+        counter = (parsed & (power == 0) & (inst >= COUNTER_SHARE * cap)).to_numpy()
+    else:
+        sun_up = (table["elev_max"] > 0).to_numpy()
+        hour = parsed.to_numpy() & inst.notna().to_numpy() & sun_up & \
+            ((power - inst).abs() > MISMATCH_SHARE * cap).to_numpy()
+        per_day = pd.Series(hour).groupby(day).transform("sum").to_numpy()
+        mismatch = hour | ((per_day >= MISMATCH_DAY_HOURS) & sun_up)
+    kept = parsed.to_numpy() & ~(night | stuck | counter | mismatch)
+    bright = (table["elev"] > ZERO_DAY_ELEVATION).to_numpy()
+    candidate = kept & bright
+    frame = pd.DataFrame({"day": day, "n": candidate, "zero": candidate & (values == 0)})
+    counts = frame.groupby("day")[["n", "zero"]].transform("sum")
+    zero_day = bright & (counts["n"].to_numpy() > 0) & (counts["n"].to_numpy() == counts["zero"].to_numpy()) & kept
+    return {"night": night, "stuck": stuck, "counter": counter, "mismatch": mismatch, "zero_day": zero_day}
+
+
 def build_plant(plant, root=ROOT) -> tuple[pd.DataFrame, dict]:
     """Hourly table and an inventory record for one plant (a row of `load_plants`)."""
     raw = root / "veri" / "ham"
     cap = plant["capacity_kw"]
     if plant["source"] == "epias":
-        power = epias.hourly_power(raw / "epias" / "uevm" / f"{plant['sid']}.csv", cap,
-                                   raw / "epias" / "gercek_zamanli" / f"{plant['sid']}.csv")
+        power = epias.hourly_power(raw / EPIAS / "uevm" / f"{plant['sid']}.csv", cap,
+                                   raw / EPIAS / "gercek_zamanli" / f"{plant['sid']}.csv")
     else:
-        power = pvoutput.hourly_power(raw / "pvoutput" / plant["sid"], plant["tz"], cap)
+        power = pvoutput.hourly_power(raw / "pvoutput" / plant["sid"], plant["tz"], cap,
+                                      lat=plant["lat"], lon=plant["lon"], audit_root=raw / PVOUTPUT_AUDIT)
     weather_dir = raw / "openmeteo" / f"{plant.name:02d}"
     era, altitude = read_openmeteo(weather_dir, "arsiv")
     # Archived forecasts. `icon`: one global model (DWD ICON) for every plant -> columns nwp_*, nwp2_*.
@@ -114,10 +160,9 @@ def build_plant(plant, root=ROOT) -> tuple[pd.DataFrame, dict]:
     table = table.join(solar_geometry(index, plant["lat"], plant["lon"], altitude))
 
     parsed = table["power_kw"].notna()
-    night = parsed & (table["elev_max"] < NIGHT_ELEVATION) & (table["power_kw"] > NIGHT_SHARE * cap)
-    values = table["power_kw"].to_numpy()
-    stuck = parsed.to_numpy() & (values > 0) & (_runs(np.where(np.isfinite(values), values, -1.0)) >= STUCK_HOURS)
-    table.loc[night | stuck, "power_kw"] = np.nan
+    flags = quality_flags(table, cap, plant["source"], plant["tz"])
+    flagged = np.logical_or.reduce(list(flags.values()))
+    table.loc[flagged, "power_kw"] = np.nan
     table["p"] = table["power_kw"] / cap
 
     for name in WEATHER:
@@ -132,6 +177,10 @@ def build_plant(plant, root=ROOT) -> tuple[pd.DataFrame, dict]:
     span = (index >= first) & (index <= last) if ok.any() else np.zeros(len(index), bool)
     day = table["elev"] > 5.0
 
+    def count(mask) -> int:
+        """Hours of `mask` between the first and the last valid hour (the masks below are disjoint)."""
+        return int((np.asarray(mask, dtype=bool) & span).sum())
+
     def share(lo, hi):
         sel = (index > pd.Timestamp(lo, tz="UTC")) & (index <= pd.Timestamp(hi, tz="UTC"))
         return float(ok[sel].mean()) if sel.any() else np.nan
@@ -141,8 +190,12 @@ def build_plant(plant, root=ROOT) -> tuple[pd.DataFrame, dict]:
               "first_valid": first, "last_valid": last, "hours_in_span": int(span.sum()),
               "hours_valid": int(ok.sum()), "valid_share_in_span": float(ok[span].mean()) if span.any() else np.nan,
               "hours_with_records": int(have.sum()),
-              "excluded_parser": int((have & ~parsed).sum()), "excluded_night": int(night.sum()),
-              "excluded_stuck": int((stuck & ~night.to_numpy()).sum()),
+              "excluded_parser": count(have & ~parsed), "excluded_night": count(flags["night"]),
+              "excluded_stuck": count(flags["stuck"] & ~flags["night"]),
+              "excluded_counter": count(flags["counter"] & ~(flags["night"] | flags["stuck"])),
+              "excluded_mismatch": count(flags["mismatch"] & parsed.to_numpy()
+                                         & ~(flags["night"] | flags["stuck"] | flags["counter"])),
+              "excluded_zero_day": count(flags["zero_day"]),
               "daytime_valid_share_in_span": float(ok[span & day.to_numpy()].mean()) if span.any() else np.nan,
               "valid_2022-12_2024-11": share("2022-12-01", "2024-12-01"),
               "valid_2024-12_2025-11": share("2024-12-01", "2025-12-01"),
@@ -163,12 +216,16 @@ def main(root=ROOT):
     records = []
     for no, plant in load_plants(root).iterrows():
         table, record = build_plant(plant, root)
-        table.to_parquet(out / "saatlik" / f"{no:02d}.parquet")
+        target = out / "saatlik" / f"{no:02d}.parquet"
+        tmp = target.with_suffix(".parquet.tmp")
+        table.to_parquet(tmp)
+        os.replace(tmp, target)                     # atomic: a running worker never reads a half-written table
         records.append(record)
         print(f"{no:>2} {plant['name']:<28} {record['first_valid']:%Y-%m-%d}..{record['last_valid']:%Y-%m-%d}  "
               f"valid {record['valid_share_in_span']:.3f}  pre {record['valid_2022-12_2024-11']:.2f}  "
               f"test {record['valid_2024-12_2025-11']:.2f}  post {record['valid_2025-12_end']:.2f}  "
-              f"excl p/n/s {record['excluded_parser']}/{record['excluded_night']}/{record['excluded_stuck']}  "
+              f"excl p/n/s/c/m/z {record['excluded_parser']}/{record['excluded_night']}/{record['excluded_stuck']}/"
+              f"{record['excluded_counter']}/{record['excluded_mismatch']}/{record['excluded_zero_day']}  "
               f"p99 {record['p99']:.2f}", flush=True)
     pd.DataFrame(records).to_csv(out / "envanter.csv", sep=";", index=False, encoding="utf-8-sig")
 

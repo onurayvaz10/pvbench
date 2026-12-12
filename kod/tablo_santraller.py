@@ -77,9 +77,11 @@ def main():
             "first_valid": first.strftime("%Y-%m-%d"), "last_valid": pd.Timestamp(r["last_valid"]).strftime("%Y-%m-%d"),
             "hours_in_span": int(r["hours_in_span"]), "hours_valid": int(r["hours_valid"]),
             "missing_share_pct": 100.0 * (1.0 - r["valid_share_in_span"]),
-            "hours_no_or_incomplete_record": int(r["hours_in_span"] - r["hours_valid"] - r["excluded_night"] - r["excluded_stuck"]),
+            "hours_no_or_incomplete_record": int(r["hours_in_span"] - r["hours_valid"] - r["excluded_night"] - r["excluded_stuck"]
+                                                 - r["excluded_counter"] - r["excluded_mismatch"] - r["excluded_zero_day"]),
             "excluded_parser": int(r["excluded_parser"]), "excluded_night": int(r["excluded_night"]),
-            "excluded_stuck": int(r["excluded_stuck"]),
+            "excluded_stuck": int(r["excluded_stuck"]), "excluded_counter": int(r["excluded_counter"]),
+            "excluded_mismatch": int(r["excluded_mismatch"]), "excluded_zero_day": int(r["excluded_zero_day"]),
             "protocol": periods["name"],
             "val_start": periods["val_start"].strftime("%Y-%m-%d"),
             "test_start": periods["test_start"].strftime("%Y-%m-%d"),
@@ -102,13 +104,15 @@ def main():
             "last_valid", "hours_valid", "missing_share_pct", "protocol", "test_start", "test_end", "test_coverage_pct"]
     print(table[show].round(1).to_string(index=False))
     print()
-    print(table[["no", "protocol", "train_coverage_pct", "test_daytime_coverage_pct", "excluded_parser",
-                 "excluded_night", "excluded_stuck"] + list(counts.columns)].round(1).to_string(index=False))
+    rules = ["excluded_parser", "excluded_night", "excluded_stuck", "excluded_counter", "excluded_mismatch",
+             "excluded_zero_day"]
+    print(table[["no", "protocol", "train_coverage_pct", "test_daytime_coverage_pct"] + rules
+                + list(counts.columns)].round(1).to_string(index=False))
     common = table[table["protocol"] == "common"]
     print(f"\nsantral {len(table)}, ulke {table['country'].nunique()}, ortak protokol {len(common)}; "
           f"kurulu guc {table['capacity_kw'].min()} - {table['capacity_kw'].max()} kW (ortanca {table['capacity_kw'].median():.1f}); "
-          f"gecerli saat toplam {table['hours_valid'].sum()}; elenen (ayristirici/gece/takili) "
-          f"{table['excluded_parser'].sum()}/{table['excluded_night'].sum()}/{table['excluded_stuck'].sum()}")
+          f"gecerli saat toplam {table['hours_valid'].sum()}; elenen (kural 1-6: ayristirici/gece/takili/sayac/"
+          f"uyumsuzluk/sifir gun) " + "/".join(str(table[c].sum()) for c in rules))
     near = table["nearest_plant_km"]
     print(f"en yakin santrale uzaklik (km): ortanca {near.median():.0f}, en az {near.min():.0f}, en cok {near.max():.0f}; "
           f"< 50 km: {int((near < 50).sum())} santral, < 100 km: {int((near < 100).sum())}, > 500 km: {int((near > 500).sum())}")

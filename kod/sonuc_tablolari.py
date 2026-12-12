@@ -1,8 +1,10 @@
 """Ana kiyas (E1) sonuc tablolari: kosu ciktilarindan (metrics_w*.csv) dogrudan uretilir.
 
 Kaynak klasorler (<cikti> = pvbench_cikti):
-    <cikti>/ana       bilgi S1 -> "S1";  bilgi S2 -> "S2B" (Open-Meteo best_match girdisi; yalniz duyarlilik)
+    <cikti>/ana       bilgi S1 -> "S1"
     <cikti>/ana_icon  bilgi S2 -> "S2"  (ICON girdisi; makaledeki S2)
+    <cikti>/ana_s2b   bilgi S2B -> "S2B" (Open-Meteo best_match girdisi; yalniz duyarlilik)
+    v2.0 duzeni (Kasim 2026): best_match kosulari ana klasorunde "S2" etiketiyle durur; bunlar "S2B" sayilir.
 
 Her (bilgi, ufuk, santral, yontem) hucresinde tohumlarin ortalamasi alinir; ozetler santraller uzerindendir.
 Beceri = 1 - RMSE_yontem / RMSE_referans, ayni santralin ayni test saatlerinde (hucrede n esitligi denetlenir).
@@ -27,7 +29,13 @@ def load(out: Path) -> pd.DataFrame:
     a["info"] = a["info"].replace({"S2": "S2B"})
     b = read_metrics(out / "ana_icon")
     b = b[(b["stage"] == "main") & (b["info"] == "S2")].copy()
-    df = pd.concat([a, b], ignore_index=True)
+    parts = [a, b]
+    if (out / "ana_s2b").is_dir():
+        c = read_metrics(out / "ana_s2b")
+        parts.append(c[(c["stage"] == "main") & (c["info"] == "S2B")].copy())
+    df = pd.concat(parts, ignore_index=True)
+    dup = df.duplicated(["info", "horizon", "plant", "model", "seed"])
+    assert not dup.any(), "S2B hem ana hem ana_s2b klasorunde var"
     bad = df[df["status"] != "ok"]
     if len(bad):
         print("UYARI: basarisiz kosular:", bad.groupby(["info", "status"]).size().to_dict())

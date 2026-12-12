@@ -22,8 +22,8 @@ from pvbench import models  # noqa: E402
 
 LOOKBACK = 24
 SHOW = ["units", "filters", "kernel_size", "dilation_rate", "padding", "activation", "rate", "num_heads", "key_dim"]
-TUNING = {"S1": "ayar", "S2": "ayar_icon", "S0": "ayar_e2", "S3": "ayar_e2"}
-CHANNELS = {"S0": 5, "S1": 12, "S2": 12, "S3": 12}
+TUNING = {"S1": "ayar", "S2": "ayar_icon", "S2B": "ayar_s2b", "S2d2": "ayar_s2d2", "S0": "ayar_e2", "S3": "ayar_e2"}
+CHANNELS = {"S0": 5, "S1": 12, "S2": 12, "S2B": 12, "S2d2": 12, "S3": 12}
 
 
 def describe(layer) -> str:

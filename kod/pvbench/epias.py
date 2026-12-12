@@ -35,8 +35,9 @@ def read_uevm(path) -> pd.Series:
     if raw.empty:
         return pd.Series(dtype=float, name="mwh")
     start = pd.to_datetime(raw["zaman_tr"], utc=True)
-    series = pd.Series(raw["gunes"].astype(float).to_numpy(), index=start)
-    return series.groupby(series.index.floor("h")).sum().rename("mwh")      # tolerates sub-hourly records
+    series = pd.Series(pd.to_numeric(raw["gunes"], errors="coerce").to_numpy(), index=start)
+    # tolerates sub-hourly records; an hour whose values are all missing stays NaN (min_count=1), never 0
+    return series.groupby(series.index.floor("h")).sum(min_count=1).rename("mwh")
 
 
 def hourly_power(path, capacity_kw: float, realtime_path=None, max_ratio=1.15) -> pd.DataFrame:

@@ -78,6 +78,7 @@ class Istemci:
         self.uyku, self.simdi, self.yaz = uyku, simdi, yaz
         self.asgari_aralik, self.yedek = asgari_aralik, yedek
         self._tgt, self._tgt_zamani, self._son = None, 0.0, 0.0
+        self.son_govde = None                      # son başarılı yanıtın gövdesi (bayt), ham saklama için
 
     def _bilet(self, zorla=False):
         if zorla or not self._tgt or self.simdi() - self._tgt_zamani > 100 * 60:
@@ -109,6 +110,7 @@ class Istemci:
                 self.yaz(f"  ag hatasi: {type(hata).__name__}")
             self._son = self.simdi()
             if kod == 200:
+                self.son_govde = getattr(yanit, "content", None)
                 try:
                     return 200, yanit.json()
                 except ValueError:
@@ -156,17 +158,37 @@ def kayit_zamani(kayit):
 
 
 def sayi(deger):
+    """Sayı ya da None. Boş, null ya da sayısal olmayan değer EKSİK kalır (0 yazılmaz)."""
+    if deger is None or isinstance(deger, bool):
+        return None
     try:
-        return float(deger)
+        x = float(deger)
     except (TypeError, ValueError):
-        return 0.0
+        return None
+    return x if x == x else None                   # NaN -> None
 
 
-def sayfali_cek(istemci, yol, govde, alan="items"):
-    """Sayfalı yanıtın bütün öğeleri; hata kodunda None."""
+def kaynak_toplami(kayit, alanlar):
+    """Verilen kaynak alanlarının mutlak toplamı; hiçbiri sayı değilse None."""
+    degerler = [sayi(kayit.get(a)) for a in alanlar]
+    degerler = [abs(d) for d in degerler if d is not None]
+    return sum(degerler) if degerler else None
+
+
+def _ham_yaz(istemci, yanit_yolu, numara):
+    if yanit_yolu is not None and getattr(istemci, "son_govde", None) is not None:
+        yol = Path(f"{yanit_yolu}_s{numara:02d}.json")
+        yol.parent.mkdir(parents=True, exist_ok=True)
+        yol.write_bytes(istemci.son_govde)
+
+
+def sayfali_cek(istemci, yol, govde, alan="items", yanit_yolu=None):
+    """Sayfalı yanıtın bütün öğeleri; hata kodunda None. `yanit_yolu` verilirse her sayfanın
+    gövdesi değiştirilmeden `<yanit_yolu>_sNN.json` dosyasına yazılır."""
     kod, veri = istemci.istek(yol, govde)
     if kod != 200 or veri is None:
         return None
+    _ham_yaz(istemci, yanit_yolu, 1)
     ogeler = list(veri.get(alan) or [])
     sayfa = veri.get("page") or {}
     toplam, boyut = sayfa.get("total"), len(ogeler)
@@ -177,14 +199,16 @@ def sayfali_cek(istemci, yol, govde, alan="items"):
         yeni = (veri or {}).get(alan) or []
         if kod != 200 or not yeni:
             break
+        _ham_yaz(istemci, yanit_yolu, numara)
         ogeler.extend(yeni)
     return ogeler
 
 
 # ---------------------------------------------------------------- veri çekme
 
-def uevm_cek(istemci, santral_id, bas, bit, hedef: Path):
-    """Aylık parçalarla saatlik UEVM; hedef CSV'ye (zaman_tr, gunes, toplam, diger) yazar. Var olan aylar atlanır."""
+def uevm_cek(istemci, santral_id, bas, bit, hedef: Path, yanit_klasoru: Path | None = None):
+    """Aylık parçalarla saatlik UEVM; hedef CSV'ye (zaman_tr, gunes, toplam, diger) yazar. Var olan aylar atlanır.
+    Eksik (null / sayısal olmayan) değerler CSV'de boş hücre olarak kalır."""
     mevcut = {}
     if hedef.exists():
         with open(hedef, encoding="utf-8") as f:
@@ -196,13 +220,14 @@ def uevm_cek(istemci, santral_id, bas, bit, hedef: Path):
         if sum(1 for z in mevcut if z.startswith(ay)) >= 24 * ((a_bit - a_bas).days + 1):
             continue                                            # ay tam: yeniden istenmez
         ogeler = sayfali_cek(istemci, UEVM, {"startDate": tarih_metni(a_bas), "endDate": tarih_metni(a_bit),
-                                             "powerplantId": int(santral_id)})
+                                             "powerplantId": int(santral_id)},
+                             yanit_yolu=None if yanit_klasoru is None else yanit_klasoru / f"uevm_{santral_id}_{ay}")
         if ogeler is None:
             eksik_aylar += 1
             continue
         for k in ogeler:
             zaman = kayit_zamani(k).isoformat()
-            diger = sum(abs(sayi(k.get(a))) for a in KAYNAK_ALANLARI if a != "sun")
+            diger = kaynak_toplami(k, [a for a in KAYNAK_ALANLARI if a != "sun"])
             mevcut[zaman] = {"zaman_tr": zaman, "gunes": sayi(k.get("sun")), "toplam": sayi(k.get("total")),
                              "diger": diger}
     hedef.parent.mkdir(parents=True, exist_ok=True)
@@ -213,11 +238,14 @@ def uevm_cek(istemci, santral_id, bas, bit, hedef: Path):
     return eksik_aylar
 
 
-def gercek_zamanli_cek(istemci, santral_id, bas, bit, hedef: Path):
+def gercek_zamanli_cek(istemci, santral_id, bas, bit, hedef: Path, yanit_klasoru: Path | None = None):
+    """TEİAŞ gerçek zamanlı üretim (güneş); eksik değerler boş hücre olarak kalır."""
     kayitlar = {}
     for a_bas, a_bit in aylar(bas, bit):
         ogeler = sayfali_cek(istemci, GZ, {"startDate": tarih_metni(a_bas), "endDate": tarih_metni(a_bit),
-                                           "powerPlantId": int(santral_id)})
+                                           "powerPlantId": int(santral_id)},
+                             yanit_yolu=None if yanit_klasoru is None else
+                             yanit_klasoru / f"gercek_zamanli_{santral_id}_{a_bas:%Y-%m}")
         for k in ogeler or []:
             kayitlar[kayit_zamani(k).isoformat()] = sayi(k.get("sun"))
     hedef.parent.mkdir(parents=True, exist_ok=True)
@@ -232,7 +260,8 @@ def seri_oku(yol: Path, alan="gunes"):
     seri = {}
     with open(yol, encoding="utf-8") as f:
         for satir in csv.DictReader(f):
-            seri[dt.datetime.fromisoformat(satir["zaman_tr"])] = {k: float(v) for k, v in satir.items() if k != "zaman_tr"}
+            seri[dt.datetime.fromisoformat(satir["zaman_tr"])] = {
+                k: (float(v) if v not in ("", None) else float("nan")) for k, v in satir.items() if k != "zaman_tr"}
     return seri
 
 
@@ -401,9 +430,18 @@ def komut_cek(istemci, args):
     if not args.santral:
         istemci.yaz("--santral gerekli")
         return 2
-    bit = dt.date.today() - dt.timedelta(days=2)
-    eksik = uevm_cek(istemci, args.santral, DONEM[0], bit, args.ham / "uevm" / f"{args.santral}.csv")
+    bit = args.bitis or (dt.date.today() - dt.timedelta(days=2))
+    yanit = args.ham / "yanit" if args.ham_yanit else None
+    eksik = uevm_cek(istemci, args.santral, DONEM[0], bit, args.ham / "uevm" / f"{args.santral}.csv", yanit)
     istemci.yaz(f"  {args.santral}: {DONEM[0]} .. {bit}, alinamayan ay: {eksik}")
+    if args.gercek_zamanli:
+        gz_id = args.gz_id or next((a.get("gz_id") for a in adaylari_oku(HAM) if a.get("id") == str(args.santral)), "")
+        if not gz_id:
+            istemci.yaz("  gercek zamanli santral kimligi bulunamadi (--gz-id)")
+            return 2
+        kayit = gercek_zamanli_cek(istemci, gz_id, DONEM[0], bit,
+                                   args.ham / "gercek_zamanli" / f"{args.santral}.csv", yanit)
+        istemci.yaz(f"  {args.santral}: gercek zamanli {len(kayit)} saat")
     return 0
 
 
@@ -414,6 +452,11 @@ def ayristirici():
     p.add_argument("--ham", type=Path, default=HAM)
     p.add_argument("--santral", help="cek: UEVM santral kimliği")
     p.add_argument("--yenile", action="store_true", help="tara: değerlendirilmiş adayları yeniden değerlendir")
+    p.add_argument("--bitis", type=dt.date.fromisoformat, default=None, help="cek: son gün (YYYY-AA-GG)")
+    p.add_argument("--gercek-zamanli", action="store_true", help="cek: gerçek zamanlı üretimi de çek")
+    p.add_argument("--gz-id", default="", help="cek: gerçek zamanlı üretim servisindeki santral kimliği "
+                                               "(verilmezse aday listesinden EIC eşlemesiyle alınır)")
+    p.add_argument("--ham-yanit", action="store_true", help="cek: her yanıtın gövdesini <ham>/yanit/ altına sakla")
     return p
 
 

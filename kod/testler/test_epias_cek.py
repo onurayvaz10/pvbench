@@ -142,6 +142,36 @@ class Testler(unittest.TestCase):
             ec.uevm_cek(ist, "5", dt.date(2023, 1, 1), dt.date(2023, 2, 28), hedef)
             self.assertEqual(len(ist.govdeler), 2)                       # tam aylar yeniden istenmedi
 
+    def test_sayi_eksigi_sifir_yapmaz(self):
+        self.assertEqual(ec.sayi("2.5"), 2.5)
+        self.assertEqual(ec.sayi(0), 0.0)
+        for deger in [None, "", "-", "abc", float("nan"), True]:
+            self.assertIsNone(ec.sayi(deger), repr(deger))
+        self.assertIsNone(ec.kaynak_toplami({"wind": None, "dam": "x"}, ["wind", "dam"]))
+        self.assertEqual(ec.kaynak_toplami({"wind": -1.0, "dam": None}, ["wind", "dam"]), 1.0)
+
+    def test_uevm_cek_bos_degeri_bos_yazar_ve_ham_yaniti_saklar(self):
+        class SahteIstemci:
+            son_govde = None
+
+            def istek(self, yol, govde=None):
+                gun = dt.date.fromisoformat(govde["startDate"][:10])
+                ogeler = [{"date": dt.datetime.combine(gun, dt.time(h), TR).isoformat(), "hour": f"{h:02d}:00",
+                           "sun": None if h == 12 else ("-" if h == 13 else 1.0), "wind": None, "total": 1.0}
+                          for h in range(24)]
+                self.son_govde = b'{"ham": true}'
+                return 200, {"items": ogeler, "page": {"total": 24}}
+
+        with tempfile.TemporaryDirectory() as d:
+            hedef = Path(d) / "uevm" / "5.csv"
+            ec.uevm_cek(SahteIstemci(), "5", dt.date(2023, 1, 1), dt.date(2023, 1, 1), hedef, Path(d) / "yanit")
+            satirlar = hedef.read_text(encoding="utf-8").splitlines()
+            self.assertIn("2023-01-01T12:00:00+03:00,,1.0,", satirlar)       # null -> boş, 0 değil
+            self.assertIn("2023-01-01T13:00:00+03:00,,1.0,", satirlar)       # sayısal değil -> boş
+            self.assertEqual((Path(d) / "yanit" / "uevm_5_2023-01_s01.json").read_bytes(), b'{"ham": true}')
+            seri = ec.seri_oku(hedef)
+            self.assertTrue(math.isnan(seri[dt.datetime(2023, 1, 1, 12, tzinfo=TR)]["gunes"]))
+
     def test_kosullar_temiz_seri(self):
         s = ec.kosullari_degerlendir(sentetik_seri())
         self.assertTrue(s["k1_5"], s)

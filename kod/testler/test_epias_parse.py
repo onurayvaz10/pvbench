@@ -35,6 +35,17 @@ class Testler(unittest.TestCase):
         self.assertEqual(eksik["valid_fraction"], 0.0)
         self.assertEqual(len(t), 4)
 
+    def test_bos_deger_eksik_kalir(self):
+        with tempfile.TemporaryDirectory() as d:
+            yol = Path(d) / "1.csv"
+            yol.write_text("zaman_tr,gunes,toplam,diger\n2024-06-01T12:00:00+03:00,2.5,2.5,0.0\n"
+                           "2024-06-01T13:00:00+03:00,,,\n2024-06-01T14:00:00+03:00,0.0,0.0,0.0\n", encoding="utf-8")
+            t = E.hourly_power(yol, capacity_kw=5000.0)
+        bos = t.loc[pd.Timestamp("2024-06-01 11:00", tz="UTC")]
+        self.assertTrue(np.isnan(bos["power_kw"]))                          # boş hücre 0 olmaz
+        self.assertEqual(bos["valid_fraction"], 0.0)
+        self.assertEqual(t.loc[pd.Timestamp("2024-06-01 12:00", tz="UTC"), "power_kw"], 0.0)   # gerçek sıfır kalır
+
     def test_kapasite_ustu_nan_ve_gercek_zamanli(self):
         with tempfile.TemporaryDirectory() as d:
             yol = yaz(d, "1.csv", [("2024-06-01T12:00:00+03:00", 9.0), ("2024-06-01T13:00:00+03:00", 3.0)])

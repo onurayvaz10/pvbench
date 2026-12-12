@@ -19,8 +19,3 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-
-This licence covers the code: kod/, the Python scripts at the repository root
-and pvbench_colab.ipynb. The repository contains no data; data retrieved with
-the scripts remain under the terms of their providers. See README_depo.md,
-section "Licence", for the third-party libraries.

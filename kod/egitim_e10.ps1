@@ -5,7 +5,7 @@
 #       egitim_e10.ps1 -Ad e10 -Model "gru" -Tohum 3 -OncekiPid e8_zincir_pid.txt
 # Sonuc <Cikti>\<Ad>\later_w*.csv (22 santral x 2 ufuk x 2 bilgi kumesi x yontem x tohum x 5 donem satir).
 # Gunluk: <Cikti>\<Ad>_zincir.txt.  Baslatma WMI iledir; -Verim kosusu pid.txt'ye dokunmaz (<Ad>_pid.txt kullanir).
-param([string]$Cikti = "$env:USERPROFILE\pvbench_cikti", [string]$Ad = "e10", [int]$Isci = 8, [int]$Tohum = 3,
+param([string]$Cikti = "$env:USERPROFILE\pvbench_cikti", [string]$Ad = "e10", [int]$Isci = 7, [int]$Tohum = 3,
       [string]$Model = "gru", [string]$OncekiPid = "e8_zincir_pid.txt", [switch]$Verim)
 $py = "$env:USERPROFILE\.venvs\pvbench\Scripts\python.exe"
 $kod = $PSScriptRoot
@@ -41,7 +41,7 @@ foreach ($deneme in 1..3) {
     Yaz "$Ad basliyor (deneme $deneme): beklenen $beklenen satir"
     Remove-Item "$Cikti\$Ad\claims" -Recurse -Force -ErrorAction SilentlyContinue
     $pids = @()
-    for ($i = 0; $i -lt $Isci; $i++) {
+    foreach ($i in @(0..7 | Where-Object { $_ -ne 2 } | Select-Object -First $Isci)) {   # isci 2 kullanilmaz: islemci 4-5 bos birakilir
         $betik = "$Cikti\${Ad}_$i.cmd"
         $satirlar = @("@echo off", "set PYTHONIOENCODING=utf-8")
         if ($Verim) { $satirlar += "set PVBENCH_AFFINITY=$('{0:X}' -f ([int64]3 -shl (16 + 2 * $i)))" }

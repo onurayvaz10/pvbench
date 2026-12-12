@@ -5,7 +5,7 @@
 #   2) Permutasyon onemi (pvbench.importance): S1 ve S2, h = 1 ve 24, 25 santral; Ridge, LightGBM, GRU ve hibrit (3 tohum).
 #      Sonuc <Cikti>\e5_onem\importance_w*.csv (25 x 2 x 2 x 8 model kosusu x 7 grup = 5600 satir).
 # Baslatma: egitim_e2.ps1 ile ayni (WMI).  Gunluk: <Cikti>\e5_zincir.txt
-param([string]$Cikti = "$env:USERPROFILE\pvbench_cikti", [int]$Isci = 8, [int]$Tohum = 3, [string]$OncekiPid = "e3_zincir_pid.txt")
+param([string]$Cikti = "$env:USERPROFILE\pvbench_cikti", [int]$Isci = 7, [int]$Tohum = 3, [string]$OncekiPid = "e3_zincir_pid.txt")
 $py = "$env:USERPROFILE\.venvs\pvbench\Scripts\python.exe"
 $kod = $PSScriptRoot
 $gunluk = "$Cikti\e5_zincir.txt"
@@ -45,7 +45,7 @@ foreach ($deneme in 1..3) {
     Yaz "e5_onem basliyor (deneme $deneme)"
     Remove-Item "$Cikti\e5_onem\claims" -Recurse -Force -ErrorAction SilentlyContinue
     $pids = @()
-    for ($i = 0; $i -lt $Isci; $i++) {
+    foreach ($i in @(0..7 | Where-Object { $_ -ne 2 } | Select-Object -First $Isci)) {   # isci 2 kullanilmaz: islemci 4-5 bos birakilir
         $betik = "$Cikti\onem_$i.cmd"
         @("@echo off", "set PYTHONIOENCODING=utf-8", "cd /d `"$kod`"",
           "`"$py`" -W ignore -m pvbench.importance --out `"$Cikti\e5_onem`" --runs `"$Cikti`" --seeds $Tohum --worker $i >> `"$Cikti\onem_$i.txt`" 2>&1") |

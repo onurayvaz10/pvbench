@@ -71,7 +71,8 @@ def table_information(results: Path) -> str:
         s = pd.read_csv(results / name)
         wide = s.pivot_table(index=["horizon", "model"], columns="info", values="nrmse_mean")
         order = [c for c in ("S0m", "S1m", "S2", "S12", "S3m", "S0", "S1", "S3") if c in wide.columns]
-        models = [m for m in ("ridge", "lightgbm", "gru", "tcn", "lstm", "cnn_gru") if m in wide.index.get_level_values("model")]
+        models = [m for m in ("ridge", "lightgbm", "gru", "tcn", "lstm", "bilstm", "cnn_gru")
+                  if m in wide.index.get_level_values("model")]
         rows = [{"Horizon": f"{h} h", "Method": LABEL[m], **{c: f"{wide.loc[(h, m), c]:.2f}" for c in order}}
                 for h in (1, 24) for m in models]
         parts.append(f"**{title}**\n\n" + markdown(pd.DataFrame(rows)))

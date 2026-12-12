@@ -96,7 +96,9 @@ def build_base(plant, hourly: pd.DataFrame, raw: pd.DataFrame) -> pd.DataFrame:
     """5-minute table (p, cs_ghi, elev) of one plant, labels = end of the bin (UTC)."""
     folder = dataset.RAW / "pvoutput" / plant["sid"]
     totals = pvoutput.read_daily_totals(folder)
-    intervals = pvoutput.build_intervals(raw, plant["tz"], plant["capacity_kw"], MAX_GAP_MIN, totals if len(totals) else None)
+    sun = pvoutput.sun_for_raw(raw, plant["tz"], plant["lat"], plant["lon"])
+    intervals = pvoutput.build_intervals(raw, plant["tz"], plant["capacity_kw"], MAX_GAP_MIN, totals if len(totals) else None,
+                                         sun=sun)
     fine = pvoutput.binned_from_intervals(intervals, plant["capacity_kw"], BASE * 60.0)
     index = pd.date_range(hourly.index[0] - pd.Timedelta(minutes=60 - BASE), hourly.index[-1], freq=f"{BASE}min",
                           name="time_utc_end")
@@ -128,7 +130,7 @@ def build_all(log=print):
         if plant["source"] != "pvoutput":
             records.append({**record, "eligible": False})
             continue
-        raw = pvoutput.read_raw(dataset.RAW / "pvoutput" / plant["sid"])
+        raw = pvoutput.read_raw(dataset.RAW / "pvoutput" / plant["sid"], dataset.RAW / dataset.PVOUTPUT_AUDIT)
         record.update(record_profile(raw, plant["capacity_kw"]))
         if record["eligible"]:
             hourly = dataset.load_table(no)
@@ -295,6 +297,7 @@ def main(argv=None):
                             pred, extra = experiment.fit_neural(model, s, cfg, seed)
                             row.update(cfg)
                             row.update(extra)
+                        extra.pop("_candidates", None)            # candidate forecasts are kept only in the main benchmark
                         row.setdefault("fit_s", round(time.time() - started, 1))
                         scores, pred = experiment.score(s, pred, True)
                         row.update(scores)

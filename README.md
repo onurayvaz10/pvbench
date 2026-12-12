@@ -144,7 +144,8 @@ dropped into the Files pane. With the code archive alone, the notebook runs the 
 
 ## Licence
 
-The code is released under the MIT licence (`LICENSE`), © 2026 Onur Ayvaz and Özgür Tomak. The libraries it uses keep
+The code is released under the MIT licence (`LICENSE`), © 2026 Onur Ayvaz and Özgür Tomak. The licence covers the
+code: `kod/`, the Python scripts at the repository root and `pvbench_colab.ipynb`. The repository contains no data. The libraries it uses keep
 their own licences, among them PyTorch (BSD-3-Clause, with bundled components under their own licences), Keras (Apache
 2.0), LightGBM (MIT), scikit-learn, pvlib, NumPy, pandas and SciPy (BSD-3-Clause), Matplotlib (Matplotlib licence,
 PSF-based), PyArrow and requests (Apache 2.0) and python-docx (MIT). Data retrieved with the scripts remain under the
@@ -153,6 +154,13 @@ terms of their providers (PVOutput, EPİAŞ; Open-Meteo data under CC BY 4.0).
 ## Citation
 
 Ayvaz, O. & Tomak, Ö. PVBench: code and verification notebook for a multi-site benchmark of deep learning models for
-photovoltaic power forecasting (25 plants), version 1.0.0. Zenodo https://doi.org/10.5281/zenodo.24400401 (2026).
+photovoltaic power forecasting (25 plants), version 1.1.0. Zenodo https://doi.org/10.5281/zenodo.24400400 (2026).
 Source repository: https://github.com/onurayvaz10/pvbench. The reference of the paper will be added when it is
 published.
+
+<!-- pvbench-package-variant -->
+## Contents of this ZIP (`acik`)
+
+Public code archive. It holds no data: no generation record, no table derived
+from the records and no result table. The section "Input data" describes the inputs the code
+expects; the retrieval scripts in `kod/veri_cekme/` download them.

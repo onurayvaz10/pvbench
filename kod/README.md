@@ -44,7 +44,13 @@ expect the environment at the path above. Results of the training runs are writt
 The generation records come from two public platforms but are not redistributed: they were obtained for
 non-commercial academic use only. PVOutput systems are retrieved through the PVOutput API, which requires the user's
 own API key (`veri_cekme/pvoutput_cek.py`), or from the PVOutput website with the user's own login
-(`veri_cekme/pvoutput_site_cek.py`, same file format); the EPİAŞ Transparency Platform requires a registered account;
+(`veri_cekme/pvoutput_site_cek.py`, same file format). The website shows a blank energy value as zero; plant-days
+retrieved from the website that contain a daytime zero are therefore retrieved again through the API
+(`veri_cekme/pvoutput_api_denetim.py`, raw responses kept byte for byte), and these responses replace the website
+records (`pvbench/pvoutput.read_raw`). The EPİAŞ script keeps its raw JSON responses (`--ham-yanit`) and can also
+retrieve the real-time generation series used for the cross-check (`--gercek-zamanli`). The missing-data rules are
+documented in the module docstrings of `pvbench/pvoutput.py` and `pvbench/dataset.py`. The EPİAŞ Transparency
+Platform requires a registered account;
 Open-Meteo needs no key. The scripts read credentials from environment variables or from a key file (for PVOutput
 by default `~/pvoutput_kimlik.txt`, otherwise `--kimlik <file>`); the website script asks at run time if the
 variables are not set. No credential is stored in the repository. Each script documents its arguments in its
@@ -67,9 +73,14 @@ Runs are resumable: a finished fit is skipped when a command is repeated. Worker
 
 | Experiment | Launch script | Output folders | Table script |
 |---|---|---|---|
-| E1 main benchmark (S1; S2B with the provider's `best_match` forecast, sensitivity only) | `egitim_baslat.ps1 -Bilgi "S1 S2B"` | `ayar`, `ana` | `sonuc_tablolari.py` |
-| E1 with the ICON forecast (S2) | `egitim_s2_icon.ps1` | `ayar_icon`, `ana_icon` | `sonuc_tablolari.py` |
-| E2 information sets (full period and matched samples); forecast age | `egitim_e2.ps1`, `egitim_s2d2.ps1` | `ayar_e2`, `ana_e2`, `ayar_e2m`, `ana_e2m`, `ana_s2d2` | `e2_tablolari.py`, `s2d2_tablosu.py` |
+| All experiments below, in order (version 1.1.0) | `egitim_minor.ps1` (GPU) and `egitim_minor_islemci.ps1` (CPU references) | all folders below | `hepsini_uret.ps1` |
+| E1 main benchmark (S1) | `egitim_baslat.ps1 -Bilgi S1` | `ayar`, `ana` | `sonuc_tablolari.py` |
+| E1 with the ICON forecast (S2) | `egitim_baslat.ps1 -Ayar ayar_icon -Ana ana_icon -Bilgi S2` | `ayar_icon`, `ana_icon` | `sonuc_tablolari.py` |
+| E1 with the provider's `best_match` forecast (S2B, sensitivity only) | `egitim_baslat.ps1 -Ayar ayar_s2b -Ana ana_s2b -Bilgi S2B` | `ayar_s2b`, `ana_s2b` | `sonuc_tablolari.py` |
+| Tuning sensitivity: GRU tuned per plant; ridge/LightGBM under the shared rule (from stored candidates) | `egitim_minor.ps1` step 4 | `ayar_gru_santral`, `ana_gru_santral` | `ayar_duyarliligi.py` |
+| E2 information sets (full period and matched samples) | `egitim_e2.ps1` | `ayar_e2`, `ana_e2`, `ayar_e2m`, `ana_e2m` | `e2_tablolari.py` |
+| Forecast age (S2d2): the four networks of E2 (GRU added if not among them), with their own tuning, and the references | `egitim_minor.ps1` step 5 | `ayar_s2d2`, `ana_s2d2` | `s2d2_tablosu.py` |
+| Meter readings after the forecast origin | – | `ana`, `ana_icon` | `olcum_zamani.py` |
 | E3 equal size | `egitim_e3.ps1` | `ana_e3` | `e3_tablolari.py` |
 | E4 statistics | – | – | `istatistik.py` |
 | E5 input importance, moving-average input | `egitim_e5.ps1` | `e5_onem`, `ana_e5ma` | `e5_tablolari.py` |
@@ -80,15 +91,22 @@ Runs are resumable: a finished fit is skipped when a command is repeated. Worker
 | E10 second test year | `egitim_e10.ps1` | `e10_ref`, `e10` | `ikinci_yil_tablosu.py` |
 | Training and prediction times | `python sure_olcumu.py <cikti> ../sonuclar` | – | `../sonuclar/sure_olcumu.csv` |
 
+## Supplementary Data
+
+`python ek_veri.py export <cikti> ../sonuclar <folder>` writes Supplementary Data 1–4 of the paper (plant metadata,
+selected settings, every run of every experiment as CSV, description). `python ek_veri.py restore <folder> <cikti>`
+rebuilds the run folders from them, so that the table scripts above can be run without the generation records;
+`Supplementary_Data_4_README.txt` lists the scripts that need the stored hourly forecasts instead.
+
 ## Tests
 
-Every file in `testler/` is run on its own, for example:
+From this folder:
 
 ```
-python testler/test_stats.py
-python testler/test_metrics_stats.py
-python testler/test_features.py
+python -m unittest testler.test_stats testler.test_features testler.test_eksik_veri
 ```
+
+(every module in `testler/` can be named; `python testler/test_stats.py` also works).
 
 ## Notes
 
@@ -103,5 +121,5 @@ python testler/test_features.py
 ## Licence and citation
 
 MIT licence (`../LICENSE`). Cite as: Ayvaz, O. & Tomak, Ö. PVBench: code and verification notebook for a multi-site
-benchmark of deep learning models for photovoltaic power forecasting (25 plants), version 1.0.0. Zenodo
-https://doi.org/10.5281/zenodo.24400401 (2026).
+benchmark of deep learning models for photovoltaic power forecasting (25 plants), version 1.1.0. Zenodo
+https://doi.org/10.5281/zenodo.24400400 (2026) (concept DOI; it resolves to the latest version).

@@ -25,10 +25,8 @@ def main():
     plants = dataset.load_plants()
     rows = []
     for no, plant in plants[plants["source"] == "pvoutput"].iterrows():
-        folder = dataset.RAW / "pvoutput" / plant["sid"]
-        raw = pvoutput.read_raw(folder)
-        totals = pvoutput.read_daily_totals(folder)
-        iv = pvoutput.build_intervals(raw, plant["tz"], plant["capacity_kw"], 30.0, totals if len(totals) else None)
+        _, iv = pvoutput.plant_intervals(dataset.RAW / "pvoutput" / plant["sid"], plant["tz"], plant["capacity_kw"], 30.0,
+                                         plant["lat"], plant["lon"], dataset.RAW / dataset.PVOUTPUT_AUDIT)
         hourly = pvoutput.hourly_from_intervals(iv, plant["capacity_kw"])
         start, end, energy = iv["start"].to_numpy(), iv["end"].to_numpy(), iv["energy_wh"].to_numpy()
         first, last = np.floor(start / 3600.0), np.ceil(end / 3600.0) - 1      # first and last hour an interval touches

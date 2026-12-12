@@ -178,9 +178,10 @@ def figure_pairs(results: Path, target: Path):
 def figure_information(results: Path, target: Path):
     s = pd.read_csv(results / "e2_ozet.csv")
     order = ["S0m", "S1m", "S2", "S12", "S3m"]
-    names = ["No\nweather", "+ Weather\nhistory", "+ NWP\nforecast", "+ History\nand forecast", "+ Perfect\nforecast"]
+    names = ["No\nweather", "+ Weather\nhistory", "+ NWP\nforecast", "+ History\nand forecast", "+ Target-hour\nreanalysis"]
     models = [("ridge", "s", "-"), ("lightgbm", "D", "-"), ("gru", "o", "-"), ("tcn", "^", "-"), ("lstm", "v", "-"),
-              ("cnn_gru", "P", "-")]
+              ("bilstm", "P", "-"), ("cnn_gru", "P", "-")]
+    models = [m for m in models if m[0] in set(s["model"])]      # the four networks chosen for E2
     fig, axes = plt.subplots(1, 2, figsize=(180 * MM, 78 * MM))
     for ax, h in zip(axes, (1, 24)):
         wide = s[s["horizon"] == h].pivot(index="model", columns="info", values="nrmse_mean")[order]
@@ -199,7 +200,7 @@ def figure_information(results: Path, target: Path):
     axes[0].set_ylim(4.5, 7.0)
     axes[1].set_ylim(6.0, 11.5)
     axes[1].legend(loc="upper right", ncol=2, handlelength=2.2, columnspacing=1.4)
-    fig.subplots_adjust(left=0.07, right=0.99, top=0.92, bottom=0.2, wspace=0.2)
+    fig.subplots_adjust(left=0.07, right=0.97, top=0.92, bottom=0.2, wspace=0.22)
     save(fig, target, "sekil_bilgi")
 
 
@@ -317,7 +318,7 @@ def figure_design(target: Path):
     xs = [5 + i * (w1 + gap) for i in range(4)]
     box(xs[0], top, w1, h1, "Raw records", "PVOutput: energy counter every\n5 or 15 min, local time\nEPİAŞ: metered hourly energy")
     box(xs[1], top, w1, h1, "Hourly target", "Energy integrated over UTC hours,\nlabel = end of the hour,\ndivided by rated capacity")
-    box(xs[2], top, w1, h1, "Quality control", "Incomplete or implausible hours,\npower at night, stuck values\n→ missing; nothing filled or smoothed")
+    box(xs[2], top, w1, h1, "Quality control", "Incomplete or implausible hours,\npower at night, stuck values,\nunconfirmed zeros → missing;\nnothing filled or smoothed")
     box(xs[3], top, w1, h1, "Samples", "24 h input window and target p(t + h);\nwindows touching a missing hour\nare dropped; weather, clear-sky and\n"
                                        "day-of-year channels added (panel b)")
     for i in range(3):
@@ -325,7 +326,7 @@ def figure_design(target: Path):
     low, h2, w2, gap2 = 3.0, 17.5, 31.6, 3.5
     xl = [5 + i * (w2 + gap2) for i in range(5)]
     box(xl[0], low, w2, h2, "Chronological split", "Training | validation\n(3 months) | test (12 months);\ngap of L + h − 1 hours")
-    box(xl[1], low, w2, h2, "Tuning", "12 configurations per\narchitecture, 6 plants,\nvalidation RMSE only")
+    box(xl[1], low, w2, h2, "Tuning", "Networks: 12 configurations,\n6 plants; ridge, LightGBM:\nper plant; validation RMSE")
     box(xl[2], low, w2, h2, "Training", "Each plant, horizon and\ninformation set;\nnetworks with 5 seeds")
     box(xl[3], low, w2, h2, "Post-processing", "Limit to 0–1.15, zero when\nthe sun is down; identical\nfor all 17 methods")
     box(xl[4], low, w2, h2, "Scores and tests", "Per plant on test hours;\nFriedman, Wilcoxon (Holm),\nDiebold–Mariano")
@@ -342,10 +343,11 @@ def figure_design(target: Path):
             ("Clear-sky irradiance (computed)", [(-24, 0), (0, 24)], "computed"),
             ("Day of year, d(τ + h)", [(0, 24)], "computed"),
             ("S1: weather analysis, window hours", [(-24, 0)], "delayed"),
-            ("S2: ICON forecast for the hours τ + h,\neach predicted 24 h before it is valid", [(0, 24)], "available"),
+            ("S2: archived ICON forecast for the hours τ + h,\neach predicted 24 h before it is valid", [(0, 24)], "uncertain"),
             ("S3: weather analysis for the hours τ + h\n(upper bound)", [(0, 24)], "unavailable")]
     look = {"target": {"fc": INK, "ec": INK}, "available": {"fc": BLUE, "ec": BLUE},
             "computed": {"fc": "#c3c2b7", "ec": "#c3c2b7"}, "delayed": {"fc": "#9ec5f4", "ec": "#9ec5f4"},
+            "uncertain": {"fc": "white", "ec": BLUE, "hatch": "\\\\\\\\"},
             "unavailable": {"fc": "white", "ec": MUTED, "hatch": "////"}}
     bx.axvspan(0, 24.6, color="#f6f5f2", lw=0, zorder=0)
     for i, (label, spans, kind) in enumerate(rows):
@@ -366,8 +368,9 @@ def figure_design(target: Path):
     handles = [Rectangle((0, 0), 1, 1, lw=THIN, **look["available"], label="Available at the origin"),
                Rectangle((0, 0), 1, 1, lw=THIN, **look["delayed"], label="Published with a delay"),
                Rectangle((0, 0), 1, 1, lw=THIN, **look["computed"], label="Computed, always known"),
+               Rectangle((0, 0), 1, 1, lw=THIN, **look["uncertain"], label="Archived; availability at the origin not established"),
                Rectangle((0, 0), 1, 1, lw=THIN, **look["unavailable"], label="Not available at the origin")]
-    fig.legend(handles=handles, loc="lower center", ncol=4, bbox_to_anchor=(0.5, 0.0), columnspacing=1.6, handlelength=1.6)
+    fig.legend(handles=handles, loc="lower center", ncol=3, bbox_to_anchor=(0.5, 0.0), columnspacing=1.6, handlelength=1.6)
     save(fig, target, "sekil_tasarim")
 
 
@@ -439,7 +442,8 @@ def figure_horizons(results: Path, target: Path):
     t = pd.read_csv(results / "e9_wilcoxon.csv")
     t = t[t["comparison"] == "S2 - S1"]
     hours = [1, 2, 3, 6, 12, 18, 24]
-    models = [("ridge", "s"), ("lightgbm", "D"), ("gru", "o"), ("tcn", "^"), ("lstm", "v"), ("cnn_gru", "P")]
+    models = [("ridge", "s"), ("lightgbm", "D"), ("gru", "o"), ("tcn", "^"), ("lstm", "v"), ("bilstm", "P"), ("cnn_gru", "P")]
+    models = [m for m in models if m[0] in set(s["model"])]      # the four networks chosen for E2
     fig = plt.figure(figsize=(180 * MM, 126 * MM))
     grid = fig.add_gridspec(2, 2, left=0.065, right=0.99, top=0.95, bottom=0.085, wspace=0.17, hspace=0.42)
     axes = [fig.add_subplot(grid[0, 0]), fig.add_subplot(grid[0, 1]), fig.add_subplot(grid[1, :])]

@@ -1,7 +1,8 @@
 """E9: cok ufuklu egri (1, 2, 3, 6, 12, 18, 24 saat), bilgi kumeleri S1 ve S2.
 
 Kaynak (<cikti> = pvbench_cikti):
-    <cikti>/ana_e9    ufuk 2, 3, 6, 12, 18;  S1 ve S2 (ICON);  dort ag (gru, tcn, lstm, cnn_gru) x 3 tohum + 6 referans
+    <cikti>/ana_e9    ufuk 2, 3, 6, 12, 18;  S1 ve S2 (ICON);  E2 icin secilen dort ag (<cikti>/e2_modeller.json)
+                      x 3 tohum + 6 referans
     <cikti>/ana       ufuk 1 ve 24, S1  (ana kiyas)
     <cikti>/ana_icon  ufuk 1 ve 24, S2  (ana kiyas)
 Ana kiyastan yalniz ayni on yontem ve E9'daki tohumlar (0, 1, 2) alinir; boylece egrinin her noktasi ayni sayida
@@ -17,6 +18,7 @@ Karsilastirmalar (santral = blok, cift yonlu Wilcoxon; bu liste E9 sonuclari gor
 Cikti: e9_hucreler.csv, e9_ozet.csv, e9_wilcoxon.csv
 Kullanim:  python e9_tablolari.py <cikti> <sonuclar klasoru>
 """
+import json
 import sys
 from pathlib import Path
 
@@ -26,7 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from pvbench import stats  # noqa: E402
 from pvbench.experiment import REFERENCES, read_metrics  # noqa: E402
 
-NETWORKS = ["gru", "tcn", "lstm", "cnn_gru"]
+NETWORKS = []          # the four networks chosen for E2; read from <cikti>/e2_modeller.json in main()
 HORIZONS = [1, 2, 3, 6, 12, 18, 24]
 
 
@@ -59,6 +61,8 @@ def wilcoxon_family(scores, rows, label):
 
 def main():
     out, target = Path(sys.argv[1]), Path(sys.argv[2])
+    NETWORKS[:] = json.loads((out / "e2_modeller.json").read_text(encoding="utf-8"))["chosen"]
+    assert len(NETWORKS) == 4, NETWORKS
     df = load(out)
     keys = ["info", "horizon", "plant", "model"]
     cell = df.groupby(keys).agg(nrmse=("nrmse", "mean"), nmae=("nmae", "mean"), rmse=("rmse", "mean"),
